@@ -16,7 +16,6 @@ export default function InvoicingPage() {
     date_from: '',
     date_to: '',
     notes: '',
-    per_diem_rate: '75',
     selected_crew: [] as string[],
   });
   const [generating, setGenerating] = useState(false);
@@ -58,7 +57,6 @@ export default function InvoicingPage() {
           date_from: form.date_from,
           date_to: form.date_to,
           notes: form.notes,
-          per_diem_rate: parseFloat(form.per_diem_rate) || 75,
           crew_member_ids: form.selected_crew,
         }),
       });
@@ -76,6 +74,7 @@ export default function InvoicingPage() {
     const { invoice, items } = await res.json() as {
       invoice: Invoice;
       items: Array<{
+        crew_member_id: string;
         crew_name: string; labor_code: string; description: string;
         regular_hours: number; overtime_hours: number; rate: number; ot_rate: number;
         per_diem_days: number; per_diem_rate: number; lunch_deductions: number; line_total: number;
@@ -85,6 +84,7 @@ export default function InvoicingPage() {
     const { jsPDF } = await import('jspdf');
     const doc = new jsPDF('portrait', 'pt', 'letter');
     const pw = doc.internal.pageSize.getWidth();
+    const ph = doc.internal.pageSize.getHeight();
     const margin = 40;
 
     doc.setFontSize(20);
@@ -106,17 +106,16 @@ export default function InvoicingPage() {
 
     const tableY = margin + 80;
     const cols = [
-      { header: 'Description', width: 150 },
-      { header: 'Reg Hrs', width: 55 },
-      { header: 'OT Hrs', width: 55 },
-      { header: 'Rate', width: 55 },
-      { header: 'OT Rate', width: 55 },
-      { header: 'Per Diem', width: 60 },
-      { header: 'Total', width: 70 },
+      { header: 'Description', width: 220 },
+      { header: 'Hours/Days', width: 80 },
+      { header: 'Rate', width: 80 },
+      { header: 'Total', width: 100 },
     ];
+    const tableWidth = cols.reduce((sum, c) => sum + c.width, 0);
 
+    // Table header
     doc.setFillColor(28, 37, 48);
-    doc.rect(margin, tableY - 12, pw - margin * 2, 20, 'F');
+    doc.rect(margin, tableY - 12, tableWidth, 20, 'F');
     doc.setTextColor(255, 255, 255);
     doc.setFontSize(9);
     doc.setFont('helvetica', 'bold');
@@ -128,42 +127,79 @@ export default function InvoicingPage() {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
 
+    // Group items by crew_member_id to visually group them
+    let prevCrewId = '';
+    let rowY = tableY + 22;
+    const rowHeight = 18;
+
     items.forEach((item, idx) => {
-      const y = tableY + 22 + idx * 22;
-      if (idx % 2 === 0) {
-        doc.setFillColor(248, 248, 248);
-        doc.rect(margin, y - 10, pw - margin * 2, 22, 'F');
+      // Check if we need a new page
+      if (rowY + rowHeight > ph - 60) {
+        doc.addPage();
+        rowY = margin + 20;
       }
 
-      let x = margin;
-      const row = [
-        item.description,
-        item.regular_hours.toFixed(1),
-        item.overtime_hours.toFixed(1),
-        `$${item.rate.toFixed(2)}`,
-        `$${item.ot_rate.toFixed(2)}`,
-        item.per_diem_days > 0 ? `${item.per_diem_days}d \u00D7 $${item.per_diem_rate}` : '\u2014',
-        `$${item.line_total.toFixed(2)}`,
-      ];
-      row.forEach((val, i) => {
-        doc.text(val, x + 4, y + 2);
-        x += cols[i].width;
-      });
+      const isNewEmployee = item.crew_member_id !== prevCrewId;
+      prevCrewId = item.crew_member_id;
+
+      // Alternate background for visual grouping - light stripe for even groups
+      if (idx % 2 === 0) {
+        doc.setFillColor(248, 248, 248);
+        doc.rect(margin, rowY - 10, tableWidth, rowHeight, 'F');
+      }
+
+      // Determine what to show in Hours/Days and Rate columns
+      let hoursOrDays = '';
+      let rateStr = '';
+
+      if (item.per_diem_days > 0) {
+        // Per Diem line
+        hoursOrDays = `${item.per_diem_days} days`;
+        rateStr = `$${item.per_diem_rate.toFixed(2)}`;
+      } else if (item.overtime_hours > 0) {
+        // Overtime line
+        hoursOrDays = `${item.overtime_hours.toFixed(1)} hrs`;
+        rateStr = `$${item.ot_rate.toFixed(2)}`;
+      } else {
+        // Regular time line
+        hoursOrDays = `${item.regular_hours.toFixed(1)} hrs`;
+        rateStr = `$${item.rate.toFixed(2)}`;
+      }
+
+      // Bold the description for the first line of each employee
+      if (isNewEmployee) {
+        doc.setFont('helvetica', 'bold');
+      } else {
+        doc.setFont('helvetica', 'normal');
+      }
+
+      x = margin;
+      doc.text(item.description, x + 4, rowY + 2);
+      doc.setFont('helvetica', 'normal');
+      x += cols[0].width;
+      doc.text(hoursOrDays, x + 4, rowY + 2);
+      x += cols[1].width;
+      doc.text(rateStr, x + 4, rowY + 2);
+      x += cols[2].width;
+      doc.text(`$${item.line_total.toFixed(2)}`, x + 4, rowY + 2);
+
+      rowY += rowHeight;
     });
 
-    const totY = tableY + 22 + items.length * 22 + 20;
+    // Total line
+    const totY = rowY + 10;
     doc.setDrawColor(28, 37, 48);
-    doc.line(margin, totY - 10, pw - margin, totY - 10);
+    doc.line(margin, totY - 10, margin + tableWidth, totY - 10);
     doc.setFontSize(12);
     doc.setFont('helvetica', 'bold');
-    doc.text('TOTAL:', pw - margin - 140, totY + 4);
-    doc.text(`$${invoice.total.toFixed(2)}`, pw - margin, totY + 4, { align: 'right' });
+    doc.text('TOTAL:', margin + tableWidth - 170, totY + 4);
+    doc.text(`$${invoice.total.toFixed(2)}`, margin + tableWidth, totY + 4, { align: 'right' });
 
     if (invoice.notes) {
       doc.setFontSize(9);
       doc.setFont('helvetica', 'normal');
       doc.text('Notes:', margin, totY + 30);
-      const lines = doc.splitTextToSize(invoice.notes, pw - margin * 2);
+      const lines = doc.splitTextToSize(invoice.notes, tableWidth);
       doc.text(lines, margin, totY + 42);
     }
 
@@ -201,16 +237,8 @@ export default function InvoicingPage() {
               value={form.invoice_number}
               onChange={e => setForm({ ...form, invoice_number: e.target.value })}
               aria-label="Invoice number"
-              className="bg-surface-alt border border-border rounded-xl px-3 py-3 text-text placeholder:text-muted/50 focus:border-primary focus:outline-none"
+              className="col-span-2 bg-surface-alt border border-border rounded-xl px-3 py-3 text-text placeholder:text-muted/50 focus:border-primary focus:outline-none"
               required
-            />
-            <input
-              placeholder="Per Diem Rate"
-              type="number"
-              value={form.per_diem_rate}
-              onChange={e => setForm({ ...form, per_diem_rate: e.target.value })}
-              aria-label="Per diem rate"
-              className="bg-surface-alt border border-border rounded-xl px-3 py-3 text-text placeholder:text-muted/50 focus:border-primary focus:outline-none"
             />
             <div>
               <label htmlFor="inv-from" className="text-xs text-muted">From</label>
@@ -269,6 +297,8 @@ export default function InvoicingPage() {
               ))}
             </div>
           </fieldset>
+
+          <p className="text-xs text-muted">Per diem rates are set per-employee on the daily lineup.</p>
 
           <div className="flex gap-2">
             <button

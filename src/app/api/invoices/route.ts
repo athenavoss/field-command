@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
-  const { job_id, crew_member_ids, date_from, date_to, invoice_number, notes, per_diem_rate } = body;
+  const { job_id, crew_member_ids, date_from, date_to, invoice_number, notes } = body;
 
   if (!job_id || !crew_member_ids?.length || !date_from || !date_to || !invoice_number) {
     return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
@@ -73,40 +73,85 @@ export async function POST(req: NextRequest) {
   for (const [cmId, dayEntries] of Object.entries(grouped)) {
     let totalHours = 0;
     let perDiemDays = 0;
+    let perDiemTotal = 0;
     let totalLunchDeductions = 0;
     const first = dayEntries[0];
     const rate = first.crew_rate ?? first.code_default_rate ?? 0;
     const otRate = rate * 1.5;
+    const label = `${first.crew_name} (${first.crew_labor_code})`;
 
     for (const entry of dayEntries) {
       const hrs = calcHours(entry.clock_in, entry.clock_out, entry.lunch_minutes);
       totalHours += hrs.total;
-      if (entry.per_diem) perDiemDays++;
       totalLunchDeductions += entry.lunch_minutes / 60;
+      // per_diem stores dollar amount (0 = none, >0 = daily rate)
+      const pdAmount = (entry.per_diem as number) > 0 ? (entry.per_diem as number) : 0;
+      if (pdAmount > 0) {
+        perDiemDays++;
+        perDiemTotal += pdAmount;
+      }
     }
 
     // Weekly OT: hours 1-40 regular, 41+ overtime
     const { regular: totalReg, overtime: totalOT } = calcWeeklyOTServer(totalHours);
 
-    const pdRate = per_diem_rate || 75;
-    const lineTotal = (totalReg * rate) + (totalOT * otRate) + (perDiemDays * pdRate);
-
+    // Line 1: Regular Time (always include)
+    const regTotal = Math.round(totalReg * rate * 100) / 100;
     lineItems.push({
       id: uuid(),
       invoice_id: invoiceId,
       crew_member_id: cmId,
-      description: `${first.crew_name} (${first.crew_labor_code})`,
+      description: `${label} - Regular Time`,
       regular_hours: Math.round(totalReg * 100) / 100,
-      overtime_hours: Math.round(totalOT * 100) / 100,
+      overtime_hours: 0,
       rate,
-      ot_rate: otRate,
-      per_diem_days: perDiemDays,
-      per_diem_rate: pdRate,
+      ot_rate: 0,
+      per_diem_days: 0,
+      per_diem_rate: 0,
       lunch_deductions: Math.round(totalLunchDeductions * 100) / 100,
-      line_total: Math.round(lineTotal * 100) / 100,
+      line_total: regTotal,
     });
+    subtotal += regTotal;
 
-    subtotal += lineTotal;
+    // Line 2: Overtime (only if OT > 0)
+    if (totalOT > 0) {
+      const otTotal = Math.round(totalOT * otRate * 100) / 100;
+      lineItems.push({
+        id: uuid(),
+        invoice_id: invoiceId,
+        crew_member_id: cmId,
+        description: `${label} - Overtime`,
+        regular_hours: 0,
+        overtime_hours: Math.round(totalOT * 100) / 100,
+        rate: 0,
+        ot_rate: otRate,
+        per_diem_days: 0,
+        per_diem_rate: 0,
+        lunch_deductions: 0,
+        line_total: otTotal,
+      });
+      subtotal += otTotal;
+    }
+
+    // Line 3: Per Diem (only if per_diem_days > 0)
+    if (perDiemDays > 0) {
+      const avgPdRate = Math.round(perDiemTotal / perDiemDays * 100) / 100;
+      lineItems.push({
+        id: uuid(),
+        invoice_id: invoiceId,
+        crew_member_id: cmId,
+        description: `${label} - Per Diem`,
+        regular_hours: 0,
+        overtime_hours: 0,
+        rate: 0,
+        ot_rate: 0,
+        per_diem_days: perDiemDays,
+        per_diem_rate: avgPdRate,
+        lunch_deductions: 0,
+        line_total: Math.round(perDiemTotal * 100) / 100,
+      });
+      subtotal += perDiemTotal;
+    }
   }
 
   const total = Math.round(subtotal * 100) / 100;

@@ -4,11 +4,14 @@ import { useState, useEffect, useRef } from 'react';
 import { useJobs } from '@/lib/job-context';
 import { todayStr, formatDate, calcHoursClient } from '@/lib/hooks';
 import type { Job, LineupEntryWithCrew, CrewSheetTemplate, FieldMappings } from '@/lib/types';
-import { FileText, Download, Users, Upload, Eye, Trash2, Edit3, ChevronDown } from 'lucide-react';
+import { FileText, Download, Users, Upload, Eye, Trash2, Edit3, ChevronDown, Crosshair } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import TemplateMappingEditor from '@/components/TemplateMappingEditor';
+import VoiceNote from '@/components/VoiceNote';
 
 export default function CrewSheetsPage() {
   const { activeJob } = useJobs();
+  const router = useRouter();
   const [date, setDate] = useState(todayStr());
   const [data, setData] = useState<{
     job: Job;
@@ -70,14 +73,10 @@ export default function CrewSheetsPage() {
       const result = await res.json();
 
       if (res.ok) {
-        setMappingData({
-          templateId: result.template.id,
-          templateName: result.template.name,
-          mappings: result.detected,
-        });
-        // Refresh templates list
+        // Refresh templates list then open visual editor
         const tRes = await fetch('/api/crew-sheets/templates');
         setTemplates(await tRes.json());
+        router.push(`/crew-sheets/editor/${result.template.id}`);
       } else {
         alert(result.error || 'Upload failed');
       }
@@ -389,6 +388,13 @@ export default function CrewSheetsPage() {
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
+                        onClick={() => router.push(`/crew-sheets/editor/${t.id}`)}
+                        className="p-1.5 text-muted hover:text-orange-400 rounded transition-colors"
+                        title="Visual editor"
+                      >
+                        <Crosshair className="w-3.5 h-3.5" />
+                      </button>
+                      <button
                         onClick={() => handleEditMapping(t)}
                         className="p-1.5 text-muted hover:text-primary rounded transition-colors"
                         title="Edit mappings"
@@ -455,13 +461,11 @@ export default function CrewSheetsPage() {
       )}
 
       <section className="bg-surface border border-border rounded-xl p-4" aria-label="Work summary">
-        <label htmlFor="work-summary" className="text-sm font-medium text-muted block mb-2">Work Summary (appears at bottom of crew sheet)</label>
-        <textarea
-          id="work-summary"
+        <VoiceNote
           value={workSummary}
-          onChange={e => setWorkSummary(e.target.value)}
-          placeholder="Describe today's work activities..."
-          className="w-full bg-surface-alt border border-border rounded-xl px-3 py-3 text-text placeholder:text-muted/50 focus:border-primary focus:outline-none resize-none h-24"
+          onChange={setWorkSummary}
+          label="Work Summary (appears at bottom of crew sheet)"
+          placeholder="Tap mic to dictate or type today's work activities..."
         />
       </section>
 

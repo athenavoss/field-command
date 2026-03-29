@@ -25,8 +25,8 @@ export interface TransferRequest {
   to_supervisor_name?: string;
 }
 
-export const ABOVE_THE_LINE = ['SPM', 'PM', 'APM', 'RS'];
-export const BELOW_THE_LINE = ['PA', 'MM', 'SL', 'GL'];
+export const ABOVE_THE_LINE = ['SPM', 'PM', 'APM', 'PA', 'RS'];
+export const BELOW_THE_LINE = ['MM', 'SL', 'GL'];
 
 export interface CrewMember {
   id: string;
@@ -58,6 +58,7 @@ export interface LineupEntry {
   supervisor_id: string | null;
   lunch_minutes: number;
   per_diem: number;
+  per_diem_amount: number | null;
   override_on_time: number;
   notes: string | null;
   created_at: string;

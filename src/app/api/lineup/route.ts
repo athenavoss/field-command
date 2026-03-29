@@ -45,31 +45,31 @@ export async function POST(req: NextRequest) {
     const yesterdayStr = yesterday.toISOString().split('T')[0];
 
     const yesterdayEntries = db.prepare(
-      'SELECT crew_member_id, supervisor_id, lunch_minutes, per_diem FROM lineup_entries WHERE job_id = ? AND date = ? AND checked_in = 1'
-    ).all(job_id, yesterdayStr) as Array<{ crew_member_id: string; supervisor_id: string | null; lunch_minutes: number; per_diem: number }>;
+      'SELECT crew_member_id, supervisor_id, lunch_minutes, per_diem, per_diem_amount FROM lineup_entries WHERE job_id = ? AND date = ? AND checked_in = 1'
+    ).all(job_id, yesterdayStr) as Array<{ crew_member_id: string; supervisor_id: string | null; lunch_minutes: number; per_diem: number; per_diem_amount: number | null }>;
 
     if (yesterdayEntries.length > 0) {
       const insert = db.prepare(
-        'INSERT OR IGNORE INTO lineup_entries (id, job_id, crew_member_id, date, supervisor_id, lunch_minutes, per_diem) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        'INSERT OR IGNORE INTO lineup_entries (id, job_id, crew_member_id, date, supervisor_id, lunch_minutes, per_diem, per_diem_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
       );
       const tx = db.transaction(() => {
         for (const entry of yesterdayEntries) {
-          insert.run(uuid(), job_id, entry.crew_member_id, date, entry.supervisor_id, entry.lunch_minutes, entry.per_diem);
+          insert.run(uuid(), job_id, entry.crew_member_id, date, entry.supervisor_id, entry.lunch_minutes, entry.per_diem, entry.per_diem_amount);
         }
       });
       tx();
     } else {
       // No yesterday data — fall back to all crew assigned to this job
       const jobCrew = db.prepare(
-        'SELECT cm.id as crew_member_id, cm.per_diem_eligible as per_diem FROM job_crew jc JOIN crew_members cm ON jc.crew_member_id = cm.id WHERE jc.job_id = ? AND cm.is_active = 1'
-      ).all(job_id) as Array<{ crew_member_id: string; per_diem: number }>;
+        'SELECT cm.id as crew_member_id, cm.per_diem_eligible as per_diem, jc.supervisor_id FROM job_crew jc JOIN crew_members cm ON jc.crew_member_id = cm.id WHERE jc.job_id = ? AND cm.is_active = 1'
+      ).all(job_id) as Array<{ crew_member_id: string; per_diem: number; supervisor_id: string | null }>;
 
       const insert = db.prepare(
-        'INSERT OR IGNORE INTO lineup_entries (id, job_id, crew_member_id, date, per_diem) VALUES (?, ?, ?, ?, ?)'
+        'INSERT OR IGNORE INTO lineup_entries (id, job_id, crew_member_id, date, per_diem, supervisor_id) VALUES (?, ?, ?, ?, ?, ?)'
       );
       const tx = db.transaction(() => {
         for (const c of jobCrew) {
-          insert.run(uuid(), job_id, c.crew_member_id, date, c.per_diem);
+          insert.run(uuid(), job_id, c.crew_member_id, date, c.per_diem, c.supervisor_id || null);
         }
       });
       tx();

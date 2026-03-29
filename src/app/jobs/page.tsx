@@ -406,7 +406,17 @@ function CrewForm({ member, jobId, onClose, onSave }: { member: CrewMember | nul
     rate: member?.rate?.toString() || '',
     phone: member?.phone || '',
     per_diem_eligible: member?.per_diem_eligible || 0,
+    supervisor_id: '',
   });
+  const [supervisors, setSupervisors] = useState<{ id: string; name: string; labor_code: string }[]>([]);
+
+  useEffect(() => {
+    fetch(`/api/crew?job_id=${jobId}`)
+      .then(r => r.json())
+      .then((crew: { id: string; name: string; labor_code: string }[]) => {
+        setSupervisors(crew.filter(c => ['SPM', 'PM', 'APM', 'RS'].includes(c.labor_code)));
+      });
+  }, [jobId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -414,6 +424,7 @@ function CrewForm({ member, jobId, onClose, onSave }: { member: CrewMember | nul
       ...form,
       rate: form.rate ? parseFloat(form.rate) : null,
       per_diem_eligible: form.per_diem_eligible ? 1 : 0,
+      supervisor_id: form.supervisor_id || null,
       ...(member ? { id: member.id } : { job_id: jobId }),
     };
     await fetch('/api/crew', {
@@ -477,6 +488,23 @@ function CrewForm({ member, jobId, onClose, onSave }: { member: CrewMember | nul
         aria-label="Phone number"
         className="w-full bg-surface-alt border border-border rounded-xl px-3 py-3 text-text placeholder:text-muted/50 focus:border-primary focus:outline-none"
       />
+      {supervisors.length > 0 && (
+        <div className="relative">
+          <label className="text-xs text-muted block mb-1">Assign to Crew</label>
+          <select
+            value={form.supervisor_id}
+            onChange={e => setForm({ ...form, supervisor_id: e.target.value })}
+            aria-label="Assign to crew"
+            className="w-full appearance-none bg-surface-alt border border-border rounded-xl px-3 py-3 pr-10 text-text focus:border-primary focus:outline-none"
+          >
+            <option value="">Unassigned</option>
+            {supervisors.map(s => (
+              <option key={s.id} value={s.id}>{s.name} ({ROLE_LABELS[s.labor_code] || s.labor_code})</option>
+            ))}
+          </select>
+          <ChevronDown className="absolute right-3 bottom-3 w-4 h-4 text-muted pointer-events-none" />
+        </div>
+      )}
       <label className="flex items-center gap-2 cursor-pointer min-h-[48px]">
         <input
           type="checkbox"

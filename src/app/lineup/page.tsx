@@ -27,6 +27,7 @@ export default function LineupPage() {
   const [pendingTransfers, setPendingTransfers] = useState<TransferRequest[]>([]);
   const [showTransferRequests, setShowTransferRequests] = useState(false);
 
+
   const supervisors = allCrew?.filter(c => ['SPM', 'PM', 'APM', 'RS'].includes(c.labor_code)) || [];
   const isManagement = MANAGEMENT_ROLES.includes(USER_ROLE);
 
@@ -68,13 +69,24 @@ export default function LineupPage() {
     setShowAddCrew(false);
   };
 
-  const updateEntry = async (id: string, field: string, value: string | number) => {
+  const updateEntry = async (id: string, field: string, value: string | number | null) => {
     await fetch('/api/lineup', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, [field]: value }),
     });
     setEntries(prev => prev.map(e => e.id === id ? { ...e, [field]: value } : e));
+  };
+
+  const togglePerDiem = async (entry: LineupEntryWithCrew) => {
+    // per_diem stores dollar amount: 0 = off, >0 = daily rate
+    const newVal = entry.per_diem > 0 ? 0 : 75; // default $75 when enabling
+    await fetch('/api/lineup', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: entry.id, per_diem: newVal }),
+    });
+    setEntries(prev => prev.map(e => e.id === entry.id ? { ...e, per_diem: newVal } : e));
   };
 
   const checkIn = async (id: string, checked: boolean) => {
@@ -408,8 +420,10 @@ export default function LineupPage() {
                       <span className="text-xs bg-surface-alt px-2 py-0.5 rounded text-muted shrink-0">
                         {entry.crew_labor_code}
                       </span>
-                      {entry.per_diem ? (
-                        <span className="text-xs bg-primary/15 text-primary px-1.5 py-0.5 rounded font-medium shrink-0" title="Per Diem">PD</span>
+                      {entry.per_diem > 0 ? (
+                        <span className="text-xs bg-primary/15 text-primary px-1.5 py-0.5 rounded font-medium shrink-0" title={`Per Diem $${entry.per_diem}/day`}>
+                          PD ${entry.per_diem}
+                        </span>
                       ) : null}
                     </div>
 
@@ -470,7 +484,7 @@ export default function LineupPage() {
                         })()}
 
                         <button
-                          onClick={e => { e.stopPropagation(); updateEntry(entry.id, 'per_diem', entry.per_diem ? 0 : 1); }}
+                          onClick={e => { e.stopPropagation(); togglePerDiem(entry); }}
                           aria-label={`Toggle per diem for ${entry.crew_name}`}
                           aria-pressed={!!entry.per_diem}
                           className={`text-xs px-2.5 py-1 rounded-lg min-h-[36px] transition-all duration-200 ${
@@ -479,6 +493,28 @@ export default function LineupPage() {
                         >
                           Per Diem
                         </button>
+
+                        {entry.per_diem > 0 ? (
+                          <div className="flex items-center gap-0.5" onClick={e => e.stopPropagation()}>
+                            <span className="text-xs text-muted">$</span>
+                            <input
+                              type="number"
+                              step="1"
+                              min="1"
+                              placeholder="75"
+                              defaultValue={entry.per_diem}
+                              onBlur={e => {
+                                const val = parseFloat(e.target.value) || 75;
+                                updateEntry(entry.id, 'per_diem', val);
+                              }}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                              }}
+                              aria-label={`Per diem amount for ${entry.crew_name}`}
+                              className="w-16 bg-surface-alt border border-border rounded px-2 py-1 text-xs text-text focus:border-primary focus:outline-none"
+                            />
+                          </div>
+                        ) : null}
                       </div>
                     )}
                   </div>
@@ -503,13 +539,34 @@ export default function LineupPage() {
                       Move to another crew
                     </button>
                     <button
-                      onClick={() => updateEntry(entry.id, 'per_diem', entry.per_diem ? 0 : 1)}
+                      onClick={() => togglePerDiem(entry)}
                       className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium min-h-[40px] active:scale-95 transition-all ${
                         entry.per_diem ? 'bg-primary/15 text-primary' : 'bg-surface-alt text-muted border border-border'
                       }`}
                     >
                       {entry.per_diem ? 'Remove Per Diem' : 'Add Per Diem'}
                     </button>
+                    {entry.per_diem > 0 ? (
+                      <div className="inline-flex items-center gap-1">
+                        <span className="text-xs text-muted">$</span>
+                        <input
+                          type="number"
+                          step="1"
+                          min="1"
+                          placeholder="75"
+                          defaultValue={entry.per_diem}
+                          onBlur={e => {
+                            const val = parseFloat(e.target.value) || 75;
+                            updateEntry(entry.id, 'per_diem', val);
+                          }}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                          }}
+                          aria-label={`Per diem amount for ${entry.crew_name}`}
+                          className="w-16 bg-surface-alt border border-border rounded px-2 py-1 text-xs text-text focus:border-primary focus:outline-none"
+                        />
+                      </div>
+                    ) : null}
                     <button
                       onClick={() => removeEntry(entry.id)}
                       className="inline-flex items-center gap-1.5 bg-error/15 text-error px-3 py-2 rounded-xl text-xs font-medium hover:bg-error/25 min-h-[40px] active:scale-95 transition-all"

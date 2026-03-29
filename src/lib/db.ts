@@ -114,6 +114,15 @@ function initSchema(db: Database.Database) {
       created_at TEXT DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS daily_notes (
+      id TEXT PRIMARY KEY,
+      job_id TEXT NOT NULL REFERENCES jobs(id),
+      date TEXT NOT NULL,
+      content TEXT NOT NULL,
+      author TEXT DEFAULT 'field',
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS transfer_requests (
       id TEXT PRIMARY KEY,
       job_id TEXT NOT NULL REFERENCES jobs(id),
@@ -144,5 +153,24 @@ function runMigrations(db: Database.Database) {
   const jobCols = db.prepare("PRAGMA table_info(jobs)").all() as Array<{ name: string }>;
   if (!jobCols.find(c => c.name === 'template_id')) {
     db.exec('ALTER TABLE jobs ADD COLUMN template_id TEXT REFERENCES crew_sheet_templates(id)');
+  }
+
+  // Add supervisor_id column to job_crew if it doesn't exist
+  const jcCols = db.prepare("PRAGMA table_info(job_crew)").all() as Array<{ name: string }>;
+  if (!jcCols.find(c => c.name === 'supervisor_id')) {
+    db.exec('ALTER TABLE job_crew ADD COLUMN supervisor_id TEXT REFERENCES crew_members(id)');
+  }
+
+  // Add per_diem_amount column to lineup_entries if it doesn't exist
+  const leCols = db.prepare("PRAGMA table_info(lineup_entries)").all() as Array<{ name: string }>;
+  if (!leCols.find(c => c.name === 'per_diem_amount')) {
+    db.exec('ALTER TABLE lineup_entries ADD COLUMN per_diem_amount REAL DEFAULT NULL');
+  }
+
+  // Migrate per_diem=1 (old boolean) to per_diem=75 (dollar amount)
+  // per_diem column now stores dollar amount: 0 = no per diem, >0 = daily rate
+  const oldBooleanRows = db.prepare("SELECT COUNT(*) as cnt FROM lineup_entries WHERE per_diem = 1").get() as { cnt: number };
+  if (oldBooleanRows.cnt > 0) {
+    db.exec("UPDATE lineup_entries SET per_diem = 75 WHERE per_diem = 1");
   }
 }

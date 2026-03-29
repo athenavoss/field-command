@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Mic, MicOff, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Mic, MicOff, X, Send, Loader2 } from 'lucide-react';
 
 interface VoiceButtonProps {
   onTranscript?: (text: string) => void;
@@ -9,28 +10,42 @@ interface VoiceButtonProps {
   className?: string;
 }
 
-// Extend Window for SpeechRecognition
-interface SpeechRecognitionEvent {
-  resultIndex: number;
-  results: SpeechRecognitionResultList;
-}
-
-interface SpeechRecognitionErrorEvent {
-  error: string;
+interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
 }
 
 export default function VoiceButton({ onTranscript, onCommand, className }: VoiceButtonProps) {
   const [listening, setListening] = useState(false);
-  const [transcript, setTranscript] = useState('');
   const [supported, setSupported] = useState(true);
   const [showOverlay, setShowOverlay] = useState(false);
+  const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [textInput, setTextInput] = useState('');
+  const [mounted, setMounted] = useState(false);
   const recognitionRef = useRef<ReturnType<typeof createRecognition> | null>(null);
+  const chatEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    setMounted(true);
     const SR = (window as unknown as Record<string, unknown>).SpeechRecognition ||
                (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
     if (!SR) setSupported(false);
   }, []);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chatHistory]);
+
+  // Lock body scroll when overlay is open
+  useEffect(() => {
+    if (showOverlay) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = '';
+    }
+    return () => { document.body.style.overflow = ''; };
+  }, [showOverlay]);
 
   function createRecognition() {
     const SR = (window as unknown as Record<string, unknown>).SpeechRecognition ||
@@ -38,55 +53,75 @@ export default function VoiceButton({ onTranscript, onCommand, className }: Voic
     if (!SR) return null;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const recognition = new (SR as any)();
-    recognition.continuous = true;
-    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.interimResults = false;
     recognition.lang = 'en-US';
     return recognition;
   }
 
+  const sendToAI = async (message: string) => {
+    if (!message.trim()) return;
+
+    const userMsg: ChatMessage = { role: 'user', content: message.trim() };
+    setChatHistory(prev => [...prev, userMsg]);
+    setAiLoading(true);
+
+    try {
+      const res = await fetch('/api/ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: message.trim(),
+          history: chatHistory.slice(-10),
+        }),
+      });
+      const data = await res.json();
+      if (data.reply) {
+        setChatHistory(prev => [...prev, { role: 'assistant', content: data.reply }]);
+      } else if (data.error) {
+        setChatHistory(prev => [...prev, { role: 'assistant', content: `Error: ${data.error}` }]);
+      }
+    } catch {
+      setChatHistory(prev => [...prev, { role: 'assistant', content: 'Failed to connect to AI.' }]);
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
   const startListening = useCallback(() => {
     if (!supported) return;
+
+    if (typeof window !== 'undefined' && window.location.protocol === 'http:' && window.location.hostname !== 'localhost') {
+      alert('Voice input requires HTTPS. Use the Cloudflare tunnel URL.');
+      return;
+    }
 
     const recognition = createRecognition();
     if (!recognition) return;
 
     recognitionRef.current = recognition;
-    setTranscript('');
-    setShowOverlay(true);
 
-    let finalTranscript = '';
-
-    recognition.onresult = (event: SpeechRecognitionEvent) => {
-      let interim = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i];
-        if (result.isFinal) {
-          finalTranscript += result[0].transcript + ' ';
-        } else {
-          interim += result[0].transcript;
-        }
+    recognition.onresult = (event: { results: SpeechRecognitionResultList }) => {
+      const result = event.results[0];
+      if (result.isFinal) {
+        const text = result[0].transcript;
+        onTranscript?.(text);
+        onCommand?.(text);
+        sendToAI(text);
       }
-      setTranscript(finalTranscript + interim);
     };
 
-    recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
-      if (event.error !== 'aborted') {
-        console.error('Speech recognition error:', event.error);
-      }
+    recognition.onerror = () => {
       setListening(false);
     };
 
     recognition.onend = () => {
       setListening(false);
-      if (finalTranscript.trim()) {
-        onTranscript?.(finalTranscript.trim());
-        onCommand?.(finalTranscript.trim());
-      }
     };
 
     recognition.start();
     setListening(true);
-  }, [supported, onTranscript, onCommand]);
+  }, [supported, onTranscript, onCommand, chatHistory]);
 
   const stopListening = useCallback(() => {
     if (recognitionRef.current) {
@@ -99,13 +134,20 @@ export default function VoiceButton({ onTranscript, onCommand, className }: Voic
   const closeOverlay = useCallback(() => {
     stopListening();
     setShowOverlay(false);
-    setTranscript('');
   }, [stopListening]);
+
+  const handleTextSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (textInput.trim()) {
+      sendToAI(textInput);
+      setTextInput('');
+    }
+  };
 
   if (!supported) {
     return (
       <button
-        onClick={() => alert('Voice input is not supported in this browser. Try Chrome or Edge.')}
+        onClick={() => alert('Voice not supported. Try Chrome.')}
         className={className}
         aria-label="Voice not supported"
       >
@@ -114,81 +156,186 @@ export default function VoiceButton({ onTranscript, onCommand, className }: Voic
     );
   }
 
+  const overlayJSX = (
+    <div
+      style={{
+        position: 'fixed',
+        top: 0,
+        left: 0,
+        width: '100vw',
+        height: '100dvh',
+        backgroundColor: '#0F1419',
+        color: '#F1F5F9',
+        zIndex: 9999,
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
+      {/* Header */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '16px',
+          borderBottom: '1px solid #2A3544',
+          flexShrink: 0,
+        }}
+      >
+        <h3 style={{ fontWeight: 600, fontSize: '16px', color: '#F1F5F9', margin: 0 }}>Scope Assistant</h3>
+        <button
+          onClick={closeOverlay}
+          style={{
+            width: 40,
+            height: 40,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderRadius: '50%',
+            backgroundColor: '#243040',
+            color: '#94A3B8',
+            border: 'none',
+            cursor: 'pointer',
+          }}
+          aria-label="Close"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* Chat area */}
+      <div
+        style={{
+          flex: 1,
+          overflowY: 'auto',
+          padding: '16px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '12px',
+        }}
+      >
+        {chatHistory.length === 0 && (
+          <div style={{ textAlign: 'center', paddingTop: '48px', paddingBottom: '48px' }}>
+            <Mic style={{ width: 40, height: 40, margin: '0 auto 16px', color: '#FF6B2B', display: 'block' }} />
+            <p style={{ color: '#94A3B8', fontSize: '14px', margin: '0 0 8px' }}>
+              Ask me anything about restoration scope, IICRC standards, or protocols.
+            </p>
+            <p style={{ color: '#64748B', fontSize: '12px', margin: 0 }}>
+              Tap the mic to speak or type below.
+            </p>
+          </div>
+        )}
+        {chatHistory.map((msg, i) => (
+          <div key={i} style={{ display: 'flex', justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
+            <div
+              style={{
+                maxWidth: '85%',
+                borderRadius: '12px',
+                padding: '12px 16px',
+                fontSize: '14px',
+                lineHeight: '1.6',
+                backgroundColor: msg.role === 'user' ? '#22C55E' : '#1C2530',
+                color: msg.role === 'user' ? '#fff' : '#F1F5F9',
+                border: msg.role === 'assistant' ? '1px solid #2A3544' : 'none',
+                whiteSpace: 'pre-wrap',
+              }}
+            >
+              {msg.content}
+            </div>
+          </div>
+        ))}
+        {aiLoading && (
+          <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
+            <div style={{ borderRadius: '12px', padding: '12px 16px', backgroundColor: '#1C2530', border: '1px solid #2A3544' }}>
+              <Loader2 className="w-4 h-4 animate-spin" style={{ color: '#94A3B8' }} />
+            </div>
+          </div>
+        )}
+        <div ref={chatEndRef} />
+      </div>
+
+      {/* Input area */}
+      <div
+        style={{
+          padding: '16px',
+          paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 24px))',
+          borderTop: '1px solid #2A3544',
+          flexShrink: 0,
+        }}
+      >
+        <form onSubmit={handleTextSubmit} style={{ display: 'flex', gap: '8px' }}>
+          <button
+            type="button"
+            onClick={listening ? stopListening : startListening}
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: '50%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+              backgroundColor: listening ? '#EF4444' : '#FF6B2B',
+              border: 'none',
+              cursor: 'pointer',
+            }}
+            aria-label={listening ? 'Stop' : 'Speak'}
+          >
+            {listening ? <MicOff className="w-5 h-5 text-white" /> : <Mic className="w-5 h-5 text-white" />}
+          </button>
+          <input
+            type="text"
+            value={textInput}
+            onChange={e => setTextInput(e.target.value)}
+            placeholder={listening ? 'Listening...' : 'Type or tap mic...'}
+            style={{
+              flex: 1,
+              borderRadius: '12px',
+              padding: '12px 16px',
+              fontSize: '14px',
+              minHeight: '48px',
+              backgroundColor: '#1C2530',
+              color: '#F1F5F9',
+              border: '1px solid #2A3544',
+              outline: 'none',
+            }}
+          />
+          <button
+            type="submit"
+            disabled={!textInput.trim() || aiLoading}
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: '50%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+              backgroundColor: '#3B82F6',
+              border: 'none',
+              cursor: 'pointer',
+              opacity: !textInput.trim() || aiLoading ? 0.3 : 1,
+            }}
+            aria-label="Send"
+          >
+            <Send className="w-5 h-5 text-white" />
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+
   return (
     <>
       <button
-        onClick={listening ? stopListening : startListening}
+        onClick={() => { setShowOverlay(true); }}
         className={className}
-        aria-label={listening ? 'Stop voice input' : 'Start voice input'}
+        aria-label="Open scope assistant"
       >
-        <Mic className={`w-[18px] h-[18px] text-white ${listening ? 'animate-pulse' : ''}`} strokeWidth={2.5} />
+        <Mic className="w-[18px] h-[18px] text-white" strokeWidth={2.5} />
       </button>
 
-      {showOverlay && (
-        <div className="fixed inset-0 z-[100] bg-bg/90 backdrop-blur-sm flex flex-col items-center justify-center p-6">
-          <button
-            onClick={closeOverlay}
-            className="absolute top-4 right-4 w-10 h-10 flex items-center justify-center rounded-full bg-surface-alt text-muted hover:text-text transition-colors"
-            aria-label="Close voice input"
-          >
-            <X className="w-5 h-5" />
-          </button>
-
-          <div className="flex flex-col items-center gap-6 max-w-md w-full">
-            {/* Pulsing mic indicator */}
-            <div className={`w-20 h-20 rounded-full flex items-center justify-center ${
-              listening
-                ? 'bg-financial shadow-lg shadow-financial/30 voice-pulse'
-                : 'bg-surface-alt'
-            }`}>
-              <Mic className={`w-8 h-8 ${listening ? 'text-white' : 'text-muted'}`} />
-            </div>
-
-            <p className="text-muted text-sm">
-              {listening ? 'Listening...' : 'Tap mic to start'}
-            </p>
-
-            {/* Transcript display */}
-            <div className="w-full min-h-[100px] bg-surface border border-border rounded-xl p-4">
-              {transcript ? (
-                <p className="text-text text-sm leading-relaxed">{transcript}</p>
-              ) : (
-                <p className="text-muted/50 text-sm italic">
-                  {listening ? 'Say something...' : 'Voice transcript will appear here'}
-                </p>
-              )}
-            </div>
-
-            <div className="flex gap-3">
-              {listening ? (
-                <button
-                  onClick={stopListening}
-                  className="inline-flex items-center gap-2 bg-error text-white px-6 py-3 rounded-xl font-medium min-h-[48px] active:scale-95 transition-all"
-                >
-                  <MicOff className="w-4 h-4" />
-                  Stop
-                </button>
-              ) : (
-                <>
-                  <button
-                    onClick={startListening}
-                    className="inline-flex items-center gap-2 bg-primary text-white px-6 py-3 rounded-xl font-medium min-h-[48px] active:scale-95 transition-all"
-                  >
-                    <Mic className="w-4 h-4" />
-                    Start Again
-                  </button>
-                  <button
-                    onClick={closeOverlay}
-                    className="inline-flex items-center gap-2 bg-surface-alt text-muted px-6 py-3 rounded-xl font-medium min-h-[48px] active:scale-95 transition-all hover:text-text"
-                  >
-                    Done
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {showOverlay && mounted && createPortal(overlayJSX, document.body)}
     </>
   );
 }

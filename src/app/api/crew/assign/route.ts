@@ -4,7 +4,7 @@ import { v4 as uuid } from 'uuid';
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
-  const { job_id, crew_member_ids } = body;
+  const { job_id, crew_member_ids, supervisor_id } = body;
 
   if (!job_id || !crew_member_ids || !Array.isArray(crew_member_ids)) {
     return NextResponse.json({ error: 'job_id and crew_member_ids[] required' }, { status: 400 });
@@ -12,12 +12,12 @@ export async function POST(req: NextRequest) {
 
   const db = getDb();
   const insert = db.prepare(
-    'INSERT OR IGNORE INTO job_crew (id, job_id, crew_member_id) VALUES (?, ?, ?)'
+    'INSERT OR IGNORE INTO job_crew (id, job_id, crew_member_id, supervisor_id) VALUES (?, ?, ?, ?)'
   );
 
   const tx = db.transaction(() => {
     for (const cmId of crew_member_ids) {
-      insert.run(uuid(), job_id, cmId);
+      insert.run(uuid(), job_id, cmId, supervisor_id || null);
     }
   });
   tx();

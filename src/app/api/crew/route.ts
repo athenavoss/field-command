@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
   if (job_id) {
     // Return crew assigned to this job
     const crew = db.prepare(`
-      SELECT cm.*, lc.title as code_title, lc.default_rate, lc.hierarchy
+      SELECT cm.*, lc.title as code_title, lc.default_rate, lc.hierarchy, jc.supervisor_id
       FROM crew_members cm
       JOIN job_crew jc ON jc.crew_member_id = cm.id
       LEFT JOIN labor_codes lc ON cm.labor_code = lc.code
@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
-  const { name, labor_code, rate, phone, per_diem_eligible, signature_data, job_id } = body;
+  const { name, labor_code, rate, phone, per_diem_eligible, signature_data, job_id, supervisor_id } = body;
 
   if (!name) {
     return NextResponse.json({ error: 'Name is required' }, { status: 400 });
@@ -49,8 +49,8 @@ export async function POST(req: NextRequest) {
   // If job_id provided, also assign to that job
   if (job_id) {
     db.prepare(
-      'INSERT OR IGNORE INTO job_crew (id, job_id, crew_member_id) VALUES (?, ?, ?)'
-    ).run(uuid(), job_id, id);
+      'INSERT OR IGNORE INTO job_crew (id, job_id, crew_member_id, supervisor_id) VALUES (?, ?, ?, ?)'
+    ).run(uuid(), job_id, id, supervisor_id || null);
   }
 
   const member = db.prepare('SELECT * FROM crew_members WHERE id = ?').get(id);

@@ -42,41 +42,67 @@ interface PdfTextItem {
 }
 
 async function extractPdfTextPositions(pdfBuffer: Buffer): Promise<{ items: PdfTextItem[]; pageWidth: number; pageHeight: number }> {
-  // pdf-parse with custom page render to get positions
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const pdfParse = require('pdf-parse');
-
   const items: PdfTextItem[] = [];
-  let pageWidth = 612; // default letter
+  let pageWidth = 612;
   let pageHeight = 792;
 
-  // Use pdf-parse to get basic text, then use pdf-lib for positions
-  const { PDFDocument } = await import('pdf-lib');
-  const pdfDoc = await PDFDocument.load(pdfBuffer);
-  const page = pdfDoc.getPage(0);
-  const { width, height } = page.getSize();
-  pageWidth = width;
-  pageHeight = height;
-
-  // Parse with pdf-parse for text content
-  const data = await pdfParse(pdfBuffer, {
-    pagerender: function (pageData: { getTextContent: () => Promise<{ items: Array<{ str: string; transform: number[]; width: number; height: number }> }> }) {
-      return pageData.getTextContent().then(function (textContent: { items: Array<{ str: string; transform: number[]; width: number; height: number }> }) {
-        for (const item of textContent.items) {
-          if (item.str.trim()) {
-            items.push({
-              str: item.str.trim(),
-              x: item.transform[4],
-              y: item.transform[5],
-              width: item.width,
-              height: item.height || 12,
-            });
-          }
-        }
-        return '';
-      });
-    },
-  });
+  const { execSync } = await import('child_process');
+  const SKILL_DIR = path.join(process.env.HOME || '/Users/jamesmccall', '.openclaw/workspace/skills/pdf');
+  
+  const tmpPath = path.join('/tmp', `pdf-extract-${Date.now()}.pdf`);
+  const structurePath = path.join('/tmp', `pdf-structure-${Date.now()}.json`);
+  fs.writeFileSync(tmpPath, pdfBuffer);
+  
+  try {
+    // Use the pdf skill's extract_form_structure script
+    execSync(`python3 ${SKILL_DIR}/scripts/extract_form_structure.py "${tmpPath}" "${structurePath}"`, 
+      { encoding: 'utf-8', timeout: 15000 });
+    
+    const structure = JSON.parse(fs.readFileSync(structurePath, 'utf-8'));
+    
+    // Convert structure labels to our PdfTextItem format
+    if (structure.labels) {
+      for (const label of structure.labels) {
+        items.push({
+          str: label.text || '',
+          x: label.x0 || 0,
+          y: label.top || 0,
+          width: (label.x1 || 0) - (label.x0 || 0),
+          height: (label.bottom || 0) - (label.top || 0),
+        });
+      }
+    }
+    
+    pageWidth = structure.page_width || 612;
+    pageHeight = structure.page_height || 792;
+  } catch (e) {
+    console.error('Structure extraction failed, falling back to pypdf:', e);
+    // Fallback to basic pypdf extraction
+    try {
+      const result = execSync(`python3 -c "
+from pypdf import PdfReader
+import json
+pdf = PdfReader('${tmpPath}')
+page = pdf.pages[0]
+mb = page.mediabox
+items = []
+def visitor(text, cm, tm, fontdict, fontsize):
+    if text.strip():
+        items.append({'str': text.strip(), 'x': round(tm[4],1), 'y': round(tm[5],1), 'width': round(fontsize * len(text) * 0.5, 1), 'height': round(fontsize, 1)})
+page.extract_text(visitor_text=visitor)
+print(json.dumps({'items': items, 'width': float(mb.width), 'height': float(mb.height)}))
+"`, { encoding: 'utf-8', timeout: 10000 });
+      const parsed = JSON.parse(result.trim());
+      items.push(...parsed.items);
+      pageWidth = parsed.width;
+      pageHeight = parsed.height;
+    } catch (e2) {
+      console.error('pypdf fallback also failed:', e2);
+    }
+  } finally {
+    try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+    try { fs.unlinkSync(structurePath); } catch { /* ignore */ }
+  }
 
   return { items, pageWidth, pageHeight };
 }
